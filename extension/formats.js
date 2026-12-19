@@ -15,6 +15,15 @@ function bestAudio(formats) {
   return [audio, alternate].filter(Boolean);
 }
 
+// YouTube now gates iOS/Android/MWEB streams behind PO tokens, while visionOS still returns plain URLs.
+export function preferredFormats(formats) {
+  for (const client of ["VISIONOS", "ANDROID_VR", "ANDROID"]) {
+    const matching = formats.filter(track => track.client === client);
+    if (matching.length) return matching;
+  }
+  return formats;
+}
+
 export function downloadPlans(formats, quality, includeAudio) {
   const plans = [];
   const audioTracks = includeAudio ? bestAudio(formats) : [];

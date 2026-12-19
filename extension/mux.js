@@ -1,9 +1,10 @@
 import {
   ALL_FORMATS, BlobSource, Conversion, Input, Mp4OutputFormat, Output, StreamTarget, TextSubtitleSource, canEncodeVideo,
 } from "./vendor/media.js";
-import { mediaUrl } from "./shared.js";
+import { mediaUrl, waitFor } from "./shared.js";
 
 const CHUNK_SIZE = 8 * 1024 * 1024;
+const FORBIDDEN_RETRY_DELAYS = [4000, 3000];
 let temporaryRoot;
 
 async function openTemporaryRoot() {
@@ -11,6 +12,20 @@ async function openTemporaryRoot() {
   const root = await origin.getDirectoryHandle("youtube-media-buffer", { create: true });
   for await (const name of root.keys()) await root.removeEntry(name, { recursive: true });
   return root;
+}
+
+async function requestRange(url, loaded, endByte, signal, renewTimeout) {
+  for (let attempt = 0; ; attempt++) {
+    renewTimeout();
+    const result = await fetch(url, {
+      credentials: "omit",
+      headers: { Range: `bytes=${loaded}-${endByte}` },
+      signal,
+    });
+    if (result.status !== 403 || attempt >= FORBIDDEN_RETRY_DELAYS.length) return result;
+    await result.body?.cancel().catch(() => {});
+    await waitFor(FORBIDDEN_RETRY_DELAYS[attempt], signal);
+  }
 }
 
 async function fetchTrack(track, handle, onBytes, controller, signal) {
@@ -25,13 +40,8 @@ async function fetchTrack(track, handle, onBytes, controller, signal) {
   let total = track.bytes;
   try {
     do {
-      renewTimeout();
       const endByte = Math.min(loaded + CHUNK_SIZE, total || Infinity) - 1;
-      const result = await fetch(track.url, {
-        credentials: "omit",
-        headers: { Range: `bytes=${loaded}-${endByte}` },
-        signal,
-      });
+      const result = await requestRange(track.url, loaded, endByte, signal, renewTimeout);
       if (!result.ok || !result.body || !mediaUrl(result.url)) {
         throw new Error(`媒体服务器返回 HTTP ${result.status}。`);
       }

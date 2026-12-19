@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { downloadPlans } from "../extension/formats.js";
-import { heights, qualityLabel, youtubeTarget } from "../extension/shared.js";
+import { downloadPlans, preferredFormats } from "../extension/formats.js";
+import { heights, qualityLabel, streamWarmupDelay, youtubeTarget } from "../extension/shared.js";
 
 const track = (height, hasAudio, container = "mp4", client = "IOS") => ({
   client, container,
@@ -44,6 +44,26 @@ test("uses a higher source for exact lower output when available", () => {
 
 test("labels 1440p and 2160p as 2K and 4K", () => {
   assert.deepEqual(heights.slice(1, 4).map(qualityLabel), ["4K", "2K", "1080p"]);
+});
+
+test("prefers visionOS formats and falls back without mixing clients", () => {
+  const visionos = track(1080, false, "mp4", "VISIONOS");
+  const androidVr = track(1080, true, "mp4", "ANDROID_VR");
+  const android = track(360, true, "mp4", "ANDROID");
+  const ios = track(1080, false, "mp4", "IOS");
+  assert.deepEqual(preferredFormats([ios, visionos]), [visionos]);
+  assert.deepEqual(preferredFormats([ios, android, androidVr]), [androidVr]);
+  assert.deepEqual(preferredFormats([ios, android]), [android]);
+  assert.deepEqual(preferredFormats([ios]), [ios]);
+});
+
+test("waits for freshly issued googlevideo URLs before the first media request", () => {
+  const issued = 1_700_000_000;
+  const url = `https://rr1---sn-test.googlevideo.com/videoplayback?expire=${issued + 6 * 60 * 60}`;
+  assert.equal(streamWarmupDelay(url, issued * 1000), 6000);
+  assert.equal(streamWarmupDelay(url, issued * 1000 + 2000), 4000);
+  assert.equal(streamWarmupDelay(url, issued * 1000 + 7000), 0);
+  assert.equal(streamWarmupDelay("https://example.com/video", issued * 1000), 0);
 });
 
 test("uses the playlist when the current watch URL also specifies one", () => {

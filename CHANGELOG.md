@@ -2,11 +2,13 @@
 
 以下版本号以项目现有安装 ZIP 内的 `manifest.json` 为准。
 
-## 未发布
+## 2.0.3
 
+- 修复下载视频时媒体服务器返回 HTTP 403 的问题。下载时优先使用 visionOS 播放器返回的媒体流，取不到可用格式时依次回退到 Android VR、Android、iOS 和 MWEB。
+- 新签发的媒体地址会先等待约 6 秒生效后再取流；分段请求遇到 403 会自动等待重试，仍失败时重新获取一组媒体地址再试一次。
+- 移除 YouTube.js 依赖内置的 Google API Key 字面量，会话配置改为运行时从 YouTube 自己的配置中获取，并增加密钥泄漏回归测试。
 - 新增 GitHub Actions 自动化发布：按版本标签构建并发布 GitHub Release，附上安装 ZIP；同一 ZIP 作为 OCI 制品发布到 GitHub Packages（GHCR）。
 - 构建脚本纳入版本库，发布说明从 `CHANGELOG.md` 的对应版本小节生成。
-- 移除 YouTube.js 依赖内置的 Google API Key 字面量；会话配置改为运行时从 YouTube 获取，并增加密钥泄漏回归测试。
 
 ## 2.0.2
 

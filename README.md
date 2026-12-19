@@ -6,7 +6,7 @@
 
 ## 安装与升级
 
-1. 解压 `youtube-video-downloader-v2.0.2.zip`。从项目构建时，压缩包输出到 `dist/`。
+1. 解压 `youtube-video-downloader-v2.0.3.zip`。从项目构建时，压缩包输出到 `dist/`。
 2. 打开 Chrome 的 `chrome://extensions` 或 Edge 的 `edge://extensions`，启用「开发者模式」。
 3. 点击「加载未打包的扩展程序」，选择解压后包含 `manifest.json` 的目录。
 4. 在浏览器工具栏打开扩展。可以通过浏览器的扩展图标将「YouTube 视频下载」固定到工具栏。
@@ -74,6 +74,10 @@ MP4 成为统一输出。YouTube 提供的流可能是 MP4，也可能是 WebM�
 
 最初的进度显示只能观察任务。用户需要在大文件下载或 4K 放大过程中停下来，改选分辨率后再试。于是 2.0.1 为每批下载建立取消信号，贯穿请求、转码和 Chrome 保存阶段。取消以本批次为单位，已保存文件继续保留，当前条目和后续排队条目停止。队列在资源清理结束后重新开放下载选项。
 
+### 2.0.3：修复媒体流 403
+
+YouTube 对部分播放器客户端强制校验 PO Token，缺少令牌的 MWEB、iOS 和 Android 媒体流在下载时会返回 403。2.0.3 改为优先查询 visionOS 播放器响应，取不到可用格式时再回退到 Android VR、Android 等客户端。同时，YouTube 对新签发媒体地址设有数秒的生效等待期，扩展会在首次取流前等待约 6 秒，遇到 403 时等待重试，仍失败时刷新媒体地址再试一次。该版本还移除了 YouTube.js 内置的 API Key 字面量，并加入基于版本标签的自动化构建和发布。
+
 ### 2.0.2：加入可切换的自动字幕
 
 用户可以决定是否将 YouTube 自动字幕合入视频。2.0.2 新增默认关闭的复选框，将现有字幕作为 MP4 内的独立 WebVTT 轨道。内嵌轨道允许播放器切换显示，也允许保持视频画面不变。需求中的「自动字幕」按 YouTube 轨道元数据判定，人工字幕与自动翻译不在这一选项的范围内。有可用字幕时，原本可直下的 MP4 也需进入封装路径，以写入新轨道。
@@ -124,7 +128,7 @@ MV3 服务工作线程 ────── chrome.storage.session ─────
 
 加载列表时只读目录信息。单条视频读取标题，播放列表使用 continuation 分页，保留原有顺序与不可下载条目。实现将列表限制在 5,000 条、最多 100 页，并在分页未新增条目时停止。预览和实际下载分开，勾选后才逐条获取流地址，避免在加载列表时为所有视频解析媒体格式。
 
-下载时并行查询 MWEB、iOS 和 Android 播放器响应，汇总其中能识别的 MP4 和 WebM 流，筛掉声明为 DRM、直播分片等不适用的格式。元数据请求使用无凭据的会话，会话所需的 API Key 在运行时从 YouTube 自己的配置中读取，仓库和构建产物都不写入固定密钥。只有需要处理播放器签名或 `n` 参数时才载入播放器转换逻辑，YouTube.js 提取必要代码，QuickJS 在无浏览器宿主对象的 WebAssembly VM 中执行，并限制内存、栈和执行时间。解析后的媒体地址须通过 Googlevideo HTTPS 地址校验。
+下载时并行查询 visionOS、Android VR、Android、iOS 和 MWEB 播放器响应，优先采用 visionOS 返回的媒体流，取不到时依次回退到 Android VR 和 Android，避免缺少 PO Token 的格式在下载时返回 403。汇总其中能识别的 MP4 和 WebM 流，筛掉声明为 DRM、直播分片等不适用的格式。元数据请求使用无凭据的会话，会话所需的 API Key 在运行时从 YouTube 自己的配置中读取，仓库和构建产物都不写入固定密钥。只有需要处理播放器签名或 `n` 参数时才载入播放器转换逻辑，YouTube.js 提取必要代码，QuickJS 在无浏览器宿主对象的 WebAssembly VM 中执行，并限制内存、栈和执行时间。解析后的媒体地址须通过 Googlevideo HTTPS 地址校验。YouTube 对新签发的媒体地址设有约 4 到 7 秒的生效等待期，下载开始前按地址的 `expire` 参数等待其成熟，请求返回 403 时等待后重试，仍然失败则重新获取一组媒体地址再试一次。
 
 服务工作线程只为扩展自身发往指定 YouTube API 和 Googlevideo 媒体端点的请求注册请求头规则。最终下载只接受经过校验的媒体地址或本扩展的 Blob URL，文件名固定放在 `YouTube/` 下，按标题、视频 ID 和播放列表顺序命名，重名由 Chrome 追加编号。
 
@@ -187,25 +191,25 @@ npm run build
 
 回归验证应覆盖 MP4 直下、WebM 转 MP4、分轨合并、静音、清晰度调整、批量选择和取消。字幕分别检查可以取得、没有轨道和关闭选项的情况。此前的 Chrome 验证已经观察到进行中的直下和 4K 编码能够中断，取消后可改选 240p 完成下载。字幕功能也用公开视频确认了生成的 MP4 包含视频、音频与 `wvtt` 轨道。
 
-功能版本更新时，同步 `extension/manifest.json`、`package.json`、`package-lock.json` 和文档中的发版信息。执行以下命令构建、归档并检查，以 2.0.2 为例。
+功能版本更新时，同步 `extension/manifest.json`、`package.json`、`package-lock.json` 和文档中的发版信息。执行以下命令构建、归档并检查，以 2.0.3 为例。
 
 ```sh
 npm test
 npm run package
-unzip -t dist/youtube-video-downloader-v2.0.2.zip
+unzip -t dist/youtube-video-downloader-v2.0.3.zip
 ```
 
 安装 ZIP 根目录包含 `manifest.json`、本 README 和 [版本更新记录](CHANGELOG.md)。最后解压到临时目录，在 Chrome 的扩展管理页加载一次，确认弹窗可以打开。
 
 ## 自动化发布
 
-推送 `v<版本号>` 标签时，两个工作流会分别构建并发布同一份安装 ZIP。标签必须与 `extension/manifest.json` 中的 `version` 一致，例如清单版本为 `2.0.2` 时标签应为 `v2.0.2`。也可以在 Actions 页面手动触发并填写相同格式的标签。
+推送 `v<版本号>` 标签时，两个工作流会分别构建并发布同一份安装 ZIP。标签必须与 `extension/manifest.json` 中的 `version` 一致，例如清单版本为 `2.0.3` 时标签应为 `v2.0.3`。也可以在 Actions 页面手动触发并填写相同格式的标签。
 
 - **Releases**：`release.yml` 执行 `npm ci`、`npm test`、`npm run build`、`npm run package`，然后在 GitHub Release 中附上 `youtube-video-downloader-v<版本号>.zip`。发布说明取自 `CHANGELOG.md` 中对应版本的小节；该版本没有小节时使用版本提示文案。重复发布会覆盖同名 ZIP 附件。
 - **Packages**：`packages.yml` 将同一 ZIP 作为 OCI 制品推送到 GHCR，地址为 `ghcr.io/<owner>/<repo>:v<版本号>`。可以用 ORAS 下载：
 
 ```sh
-oras pull ghcr.io/wty9sky/youtube-video-downloader:v2.0.2
+oras pull ghcr.io/wty9sky/youtube-video-downloader:v2.0.3
 ```
 
 两个工作流都使用仓库自带的 `GITHUB_TOKEN`，需要仓库的 Actions 权限允许读写（`contents: write` 用于 Releases，`packages: write` 用于 Packages）。如果仓库设置为只读权限，需要在仓库设置的 Actions 权限中调整后重新运行。发布前请确认 CHANGELOG 已包含该版本的内容，并在本地完成上面的构建与回归验证。

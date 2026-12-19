@@ -74,62 +74,79 @@ async function saveFile(url, filename, onProgress, signal) {
   }
 }
 
+function isForbidden(error) {
+  return /HTTP 403|SERVER_FORBIDDEN/u.test(error?.message || "");
+}
+
 async function downloadVideo(row, signal) {
-  const { formats, captionTracks } = await videoFormats(row.id, signal);
-  const plans = downloadPlans(formats, state.quality, state.includeAudio);
-  if (!plans.length) throw new Error("所选清晰度和声音组合没有可下载的格式。");
   let captions;
   let captionNote = "";
-  if (state.includeAutoCaptions) {
-    row.phase = "captions";
-    publish();
-    captions = await loadAutoCaptions(captionTracks, signal);
-    if (!captions) captionNote = captionTracks.length ? "无法读取 YouTube 自动字幕。" : "该视频没有可用的 YouTube 自动字幕。";
-  }
+  let captionsLoaded = false;
   const prefix = state.title ? `${safeTitle(state.title)}/${String(row.index).padStart(3, "0")} - ` : "";
-  let lastError;
-  for (const plan of plans.slice(0, 8)) {
-    signal.throwIfAborted();
-    const { height, outputHeight, resize } = plan;
-    const route = plan.route === "direct" && captions ? "caption" : plan.route;
-    Object.assign(row, { height, outputHeight, route, phase: "preparing", percent: null, note: captionNote });
-    publish();
-    const name = `YouTube/${prefix}${safeTitle(row.title)} [${row.id}].mp4`;
-    const onStatus = (phase, percent) => {
-      if (signal.aborted) return;
-      row.phase = phase;
-      row.percent = Number.isFinite(percent) ? Math.max(0, Math.min(99, Math.floor(percent))) : null;
-      publish();
-    };
-    try {
-      const video = await resolveTrack(plan.video, signal);
-      if (route === "direct") {
-        onStatus("downloading", null);
-        await saveFile(video.url, name, percent => onStatus("downloading", percent === null ? null : percent * 100), signal);
-      } else {
-        const tracks = [video];
-        if (plan.audio) tracks.push(await resolveTrack(plan.audio, signal));
-        const { withProcessedVideo } = await import("./mux.js");
-        await withProcessedVideo(tracks, { ...plan, includeAudio: state.includeAudio, captions, signal }, onStatus, (url, resized) => {
-          if (resize && !resized) {
-            row.outputHeight = height;
-            row.note += `浏览器无法编码为 ${qualityLabel(outputHeight)}，已使用源画质。`;
-          }
-          onStatus("saving", 95);
-          return saveFile(url, name, percent => onStatus("saving", percent === null ? 95 : 95 + percent * 4), signal);
-        });
+  for (let attempt = 0; ; attempt++) {
+    const { formats, captionTracks } = await videoFormats(row.id, signal);
+    const plans = downloadPlans(formats, state.quality, state.includeAudio);
+    if (!plans.length) throw new Error("所选清晰度和声音组合没有可下载的格式。");
+    if (!captionsLoaded) {
+      if (state.includeAutoCaptions) {
+        row.phase = "captions";
+        publish();
+        captions = await loadAutoCaptions(captionTracks, signal);
+        if (!captions) captionNote = captionTracks.length ? "无法读取 YouTube 自动字幕。" : "该视频没有可用的 YouTube 自动字幕。";
       }
-      row.phase = "done";
-      row.percent = 100;
-      row.hasAutoCaptions = Boolean(captions);
-      return;
-    } catch (error) {
-      signal.throwIfAborted();
-      lastError = error;
-      if (error.message.includes("USER_CANCELED")) break;
+      captionsLoaded = true;
     }
+    let lastError;
+    for (const plan of plans.slice(0, 8)) {
+      signal.throwIfAborted();
+      const { height, outputHeight, resize } = plan;
+      const route = plan.route === "direct" && captions ? "caption" : plan.route;
+      Object.assign(row, { height, outputHeight, route, phase: "preparing", percent: null, note: captionNote });
+      publish();
+      const name = `YouTube/${prefix}${safeTitle(row.title)} [${row.id}].mp4`;
+      const onStatus = (phase, percent) => {
+        if (signal.aborted) return;
+        row.phase = phase;
+        row.percent = Number.isFinite(percent) ? Math.max(0, Math.min(99, Math.floor(percent))) : null;
+        publish();
+      };
+      try {
+        const video = await resolveTrack(plan.video, signal);
+        if (route === "direct") {
+          onStatus("downloading", null);
+          await saveFile(video.url, name, percent => onStatus("downloading", percent === null ? null : percent * 100), signal);
+        } else {
+          const tracks = [video];
+          if (plan.audio) tracks.push(await resolveTrack(plan.audio, signal));
+          const { withProcessedVideo } = await import("./mux.js");
+          await withProcessedVideo(tracks, { ...plan, includeAudio: state.includeAudio, captions, signal }, onStatus, (url, resized) => {
+            if (resize && !resized) {
+              row.outputHeight = height;
+              row.note += `浏览器无法编码为 ${qualityLabel(outputHeight)}，已使用源画质。`;
+            }
+            onStatus("saving", 95);
+            return saveFile(url, name, percent => onStatus("saving", percent === null ? 95 : 95 + percent * 4), signal);
+          });
+        }
+        row.phase = "done";
+        row.percent = 100;
+        row.hasAutoCaptions = Boolean(captions);
+        return;
+      } catch (error) {
+        signal.throwIfAborted();
+        lastError = error;
+        if (error.message.includes("USER_CANCELED") || isForbidden(error)) break;
+      }
+    }
+    if (attempt === 0 && isForbidden(lastError)) {
+      row.phase = "preparing";
+      row.percent = null;
+      row.note = "媒体地址被拒绝，正在刷新后重试…";
+      publish();
+      continue;
+    }
+    throw lastError;
   }
-  throw lastError;
 }
 
 async function start(selected, { signal }) {

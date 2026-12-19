@@ -1,5 +1,6 @@
 import { Innertube, Platform, newQuickJSWASMModuleFromVariant, newVariant, quickJSVariant } from "./vendor/youtube.js";
-import { mediaUrl, VIDEO_ID } from "./shared.js";
+import { preferredFormats } from "./formats.js";
+import { mediaUrl, streamWarmupDelay, VIDEO_ID, waitFor } from "./shared.js";
 
 let quickJS;
 Platform.shim.eval = async data => {
@@ -94,7 +95,7 @@ export async function loadCatalog(target, onPage) {
 export async function videoFormats(id, signal) {
   signal.throwIfAborted();
   const site = await createSession(false, signal);
-  const clients = ["MWEB", "IOS", "ANDROID"];
+  const clients = ["VISIONOS", "ANDROID_VR", "ANDROID", "IOS", "MWEB"];
   const responses = await Promise.allSettled(clients.map(client => site.getBasicInfo(id, { client })));
   signal.throwIfAborted();
   const formats = [];
@@ -122,7 +123,7 @@ export async function videoFormats(id, signal) {
     }
     throw new Error("YouTube 没有提供可下载的公开音视频格式。");
   }
-  return { formats, captionTracks };
+  return { formats: preferredFormats(formats), captionTracks };
 }
 
 export async function loadAutoCaptions(tracks, signal) {
@@ -158,5 +159,7 @@ export async function resolveTrack({ format }, signal) {
   const url = mediaUrl(needsTransform ? await format.decipher((await playbackSession(signal)).session.player) : raw);
   signal.throwIfAborted();
   if (!url) throw new Error("YouTube 返回了无法使用的媒体地址。");
+  await waitFor(streamWarmupDelay(url), signal);
+  signal.throwIfAborted();
   return { url, bytes: format.content_length || 0 };
 }
